@@ -49,6 +49,8 @@ description: ArcGIS Pro 实践考试/上机交卷作战手册：影像投影与�
 **生成 X/Y**：`Add XY Coordinates`（或属性表 → 计算几何 → X/Y，坐标系 4525）→ control 属性表出 `POINT_X / POINT_Y`，要截图 + 抄表。四点值见 `references/verified-numbers.md`。
 注意：`control.shp` 的 `Id` 字段 4 行**全是 0**，不是唯一编号——按行序/位置编号 P0–P3；原始 control 没有 X/Y 字段，`Add XY Coordinates` 会写回 shp，建议先导出副本 `control_XY.shp` 再加字段（本次直接改了原始 control，也可以）。
 
+**顺序很重要：粗配准 → 精化同名点 → 正式配准 → 对齐复核 → 才开始数字化。** 本次先用目视粗点（残差 15 m）出图并开画，后来用 SIFT 精化同名点（残差 0.01 m）才发现预配准有偏差，整套矢量又用 `T = M_new·M_old⁻¹` 修正。精化脚本：`scripts/sift_refine_gcp.py`（SIFT+RANSAC 单应，本次 17120/17276 内点）；详见 `references/arcgis-pro-arcpy-handbook.md` §9。
+
 **地理配准（按这个顺序）**：
 1. 地图 CRS 先设为 EPSG:4525：右键 `地图` → 属性 → 坐标系 → 搜 `CGCS2000 3 Degree GK Zone 37`。状态栏应显示约 `38,278,xxx / 3,958,xxx m`，不是 `3,774 / -1,398`。
 2. 2014 投影图、control、2015 原图都在；选中 `20150622.tif` → `影像 → 地理配准`，勾「自动应用」。
@@ -63,7 +65,7 @@ description: ArcGIS Pro 实践考试/上机交卷作战手册：影像投影与�
 
    **左下对 id3、右下对 id2**，不是 id2/id3！填错就交叉。
 4. 看控制点表**残差**：约 14–16 m（RMS≈15.4 m）为正常目视粗点；若 **3848 万** → 地图 CRS 没生效/会话旧；若 **100–300 m** → 配对交叉或点错。改完点 `应用`；没变就 `关闭地理配准` → 重选图层 → 重开；还不行保存 → 关工程 → 重开（不要“定义投影”）。
-5. 满意 → `保存` → `另存为新`（或纠正）→ `20150622_GK37.tif`（0.5 m、双线性；保留原图）。两图叠 50%/棋盘格，确认道路、操场、老楼对齐。
+5. 满意 → `保存` → `另存为新`（或纠正）→ `20150622_GK37.tif`（0.5 m、双线性；保留原图）。两图叠 50%/棋盘格，确认道路、操场、老楼对齐（脚本版：`scripts/overlay_check.py --ref 2014投影.tif --mov 2015校正.tif --out-prefix shots\align` 出棋盘格/半透明/分割图）。
 6. 报告写：四点 X/Y 表、配准方法（一阶多项式/仿射）、残差或 RMSE、配准后图 + 对齐检查图。
 
 **3 分钟兜底**：UI 配不好时，用已采 4 对点自己解仿射并重采样：
@@ -88,7 +90,7 @@ CSV 列 `src_x,src_y,map_x,map_y`（ArcGIS 控制点表四列原样；src 为 �
 - 字段名就写 `ID`、`Type`（别拿 OBJECTID/FID 当编号）；`ID` 从 0 连续；`Type` 用表 1 原词。
 - 数字化：底图 2015 校正图 + 2014 投影图 50% 叠加判读；选图层 → 创建要素 → 画；`Shift` 加折点、双击结束；**开捕捉**，中心线端点必须在路口共点。
 - 闲置荒地内的水面要 **Erase** 挖掉（或画孔洞），不与水体重复；类别别造词（`在建住宅楼`，不是 `在建建筑`）。
-- 完成后 Check Geometry，保存编辑；用 `check_results.py` 自动核对字段/数量/类型/ID/面积/长度/端点连通/路径/时间成本：
+- 完成后 Check Geometry，保存编辑；用 `check_results.py` 自动核对字段/数量/类型/ID/面积/长度/端点连通/网络/路径/时间成本，并用独立 Dijkstra 复核 `经过路段ID`：
 
 ```powershell
 & 'D:\GIS\bin\Python\envs\arcgispro-py3\python.exe' -X utf8 scripts\check_results.py --gdb "<...\landuse.gdb>"
@@ -118,6 +120,7 @@ CSV 列 `src_x,src_y,map_x,map_y`（ArcGIS 控制点表四列原样；src 为 �
 - 卡住时给 **症状 → 原因 → 修法** 和 **3 分钟兜底**（脚本/换方案），别让他死磕 UI。
 - 你能只读查工程/数据（arcpy、APRX、gdb）时先自己查再下结论（例如地图 CRS 是 3857、gdb 里已有 18 个要素），比空猜快。
 - 时间紧时先保“能交的完整版”：先做能拿分的部分，报告后补；每题都留截图。
+- **长期偏好（来自交接文档）**：他经常人在教室/用手机远程，要**短、直接、能用**的东西；先结论、表格/清单优先；错了直接认；不要往上下文打大输出（写文件 + 回报几行）；他改过的工程/数据不要覆盖；结束前更新交接文档。`.bat` 内容只用 ASCII。
 
 ## 8. 脚本与参考（按需读）
 
@@ -126,10 +129,23 @@ CSV 列 `src_x,src_y,map_x,map_y`（ArcGIS 控制点表四列原样；src 为 �
 | `references/pitfalls.md` | **GIS 尿性排错表**（症状 → 原因 → 修法），卡住先查 |
 | `references/exam-playbook.md` | 逐题 UI 操作、时间表、给用户的话术、报告模板、提交清单 |
 | `references/verified-numbers.md` | 2026-12-25 真题实测值：CRS、控制点、仿射方程、图层/属性、路径、报告页数 |
+| `references/arcgis-pro-arcpy-handbook.md` | **长期 ArcGIS Pro / arcpy 干活手册**（2026-11-27~12-25 多轮作业沉淀：CIM/静默失败/断链/保存/版面/DEM/网络/影像匹配），不只考试 |
+| `references/arcgis-pro-primer-notes.md` | 《ArcGIS Pro 初级入门教程》452 页的菜单路径速查笔记（作者 2026-12-15 整理） |
+| `references/desktop-gis-assets.md` | 作者桌面 GIS 资产索引：DEM 工程 / 海上丝路 / 陆上班列 / 教程 / 素材库 / 考试脚本与中间产物 |
 | `scripts/probe_env.py` | 找 ArcGIS Pro / arcpy python / 最近工程（任意 Python） |
 | `scripts/inspect_data.py` | arcpy/GDAL 快查栅格/矢量/gdb/工程 + 导出预览图 |
 | `scripts/gcp_rectify.py` | 四控制点仿射配准兜底（GDAL+scipy）+ 配对诊断 |
+| `scripts/sift_refine_gcp.py` | **SIFT+RANSAC 同名点精化 GCP**（粗点 15m → cm 级；自动 nodata-aware 拉伸；依赖 cv2） |
+| `scripts/overlay_check.py` | 两期影像对齐检查图：棋盘格 / 半透明 / 左右分割（GDAL 重采样到同一网格；自动处理 nodata/零填充） |
 | `scripts/check_results.py` | 核对 landuse.gdb 字段/数量/类型/ID/面积/长度/端点连通/网络/路径与时间成本 |
 | `scripts/docx_to_pdf.ps1` | Word COM 把 docx 转 PDF（另可用 DSH `document_convert`） |
 
 > 脚本里 ArcGIS python 路径默认 `D:\GIS\bin\Python\envs\arcgispro-py3\python.exe`（本机）；换机器先跑 `probe_env.py`。所有脚本用 `-X utf8` 运行；GPU 不需要。
+
+## 9. 长期记忆 / 交接 / 桌面资产（别忘）
+
+- **权威交接文档**：`%USERPROFILE%\Desktop\杂物\给下一个你.md`（约 136 KB，最后更新 2026-12-20；**桌面根目录那份约 39 KB 是旧副本，别读**）。里面有用户、说话方式、环境、网络限制、项目现状、踩坑、待办；**个人隐私只在本地，不要公开/不要 commit**。
+- 其中 **GIS 相关**已提炼到 `references/arcgis-pro-arcpy-handbook.md`；旧工程/教程/插件/脚本/素材索引见 `references/desktop-gis-assets.md`。
+- 桌面 2026-12-04 大整理后，大量文件在 `Desktop\杂物\`；找不到先去 `杂物\` 同名处找；`Desktop\海上丝路\` 只剩孤儿 `atbx`，真项目在 `杂物\海上丝路\` / `海上丝绸之路_工程\`。
+- 用户桌面还有一整套往年 GIS 作品可当模板：湘潭市 DEM（12 图/10 版式/PIL 叠图脚本）、海上丝绸之路（样式 11 个 lyrx + 自包含工程）、中欧班列（16 层 + ppkx 工程包）、GIS 结课报告；以及 `GIS思维Pro` 插件、`杂物\arcgis\` 数据素材。
+- 每次做完较大的 GIS 事：把新踩的坑补进 `pitfalls.md` / `handbook`，并**更新 `给下一个你.md`**（那是下一个你唯一的记忆）。

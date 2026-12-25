@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import argparse
+import heapq
 import json
 import os
 import re
@@ -252,6 +253,7 @@ def main() -> int:
                 fail(f"{prefix}: 存在零长度或空几何要素")
 
     # ---------- 道路中心线：时间成本 + 连通性 ----------
+    expected_ids = None
     if "道路中心线" in found:
         name, path = found["道路中心线"]
         print("\n-- 道路中心线：时间成本字段 & 端点连通性")
@@ -314,6 +316,73 @@ def main() -> int:
             fail(f"端点不连通：{len(uniq)} 个节点、{comps} 个连通分量 → 网络会断开/绕路，请用捕捉把路口端点对齐")
         for r in rows:
             print(f"    ID {r.get(id_f)}: {r['len']:8.2f} m | t={float(r[mi_f]) if not missing and mi_f else float('nan'):.4f} min | ({r['p1'][0]:.1f},{r['p1'][1]:.1f}) → ({r['p2'][0]:.1f},{r['p2'][1]:.1f})")
+
+        # 独立 Dijkstra 校验（按 Minutes 权重；不依赖 ArcGIS 网络）
+        try:
+            if not missing and mi_f and id_f and len(rows) >= 2:
+                adj: dict = {}
+                for r in rows:
+                    a = (round(r["p1"][0], 2), round(r["p1"][1], 2))
+                    b = (round(r["p2"][0], 2), round(r["p2"][1], 2))
+                    w = float(r[mi_f] or 0)
+                    eid = r.get(id_f)
+                    adj.setdefault(a, []).append((b, w, eid))
+                    adj.setdefault(b, []).append((a, w, eid))
+                stop_fc = None
+                for nm2, path2 in layers.items():
+                    if "站点" in nm2 or nm2.lower() in ("stops", "路径站点"):
+                        stop_fc = path2
+                        break
+                if stop_fc:
+                    sflds = get_fc_fields(stop_fc)
+                    nf = find_field(sflds, "Name", "name")
+                    qf = find_field(sflds, "Sequence")
+                    cols = ["SHAPE@XY"] + ([nf] if nf else []) + ([qf] if qf else [])
+                    stop_pts = []
+                    with arcpy.da.SearchCursor(stop_fc, cols) as cur:
+                        for row in cur:
+                            xy = row[0]
+                            idx = 1
+                            nmv = str(row[idx]) if nf else ""
+                            if nf:
+                                idx += 1
+                            seq = row[idx] if qf else None
+                            stop_pts.append((seq, nmv, (xy[0], xy[1])))
+                    stop_pts.sort(key=lambda t: (t[0] is None, t[0] if t[0] is not None else 0))
+                    if len(stop_pts) >= 2:
+                        def _near(p):
+                            return min(adj.keys(), key=lambda n: (n[0] - p[0]) ** 2 + (n[1] - p[1]) ** 2)
+                        s_node = _near(stop_pts[0][2])
+                        t_node = _near(stop_pts[-1][2])
+                        dist = {s_node: 0.0}
+                        prev = {}
+                        pq = [(0.0, s_node)]
+                        while pq:
+                            d, u = heapq.heappop(pq)
+                            if d != dist.get(u):
+                                continue
+                            if u == t_node:
+                                break
+                            for v, w, eid in adj.get(u, []):
+                                nd = d + w
+                                if nd < dist.get(v, float("inf")) - 1e-12:
+                                    dist[v] = nd
+                                    prev[v] = (u, eid)
+                                    heapq.heappush(pq, (nd, v))
+                        if t_node in dist:
+                            path_ids = []
+                            cur_n = t_node
+                            while cur_n != s_node:
+                                pu, pe = prev[cur_n]
+                                path_ids.append(pe)
+                                cur_n = pu
+                            path_ids.reverse()
+                            expected_ids = path_ids
+                            ok(f"独立 Dijkstra（按 Minutes）: 最短路 {path_ids} = {dist[t_node]:.4f} min（起 {stop_pts[0][1] or '?'} → 终 {stop_pts[-1][1] or '?'}）")
+                        else:
+                            warn("独立 Dijkstra：起终点在中心线图中不连通（网络可能断开）")
+        except Exception as exc:  # noqa: BLE001
+            warn(f"独立 Dijkstra 校验跳过：{type(exc).__name__}: {exc}")
 
     # ---------- 网络数据集 ----------
     if networks:
@@ -379,6 +448,11 @@ def main() -> int:
                 if ids_f:
                     ids = [int(x) for x in re.split(r"[,，;；\s]+", str(rec[ids_f]).strip()) if x.strip().isdigit()]
                     print(f"    经过路段ID: {ids}")
+                    if expected_ids is not None:
+                        if ids == expected_ids:
+                            ok(f"路径与独立 Dijkstra 最短路一致：{ids}")
+                        else:
+                            warn(f"路径 {ids} ≠ 独立 Dijkstra 最短路 {expected_ids}（按 Minutes；可能阻抗/连通性/单行限制不同，或报告走错路）")
                     if id_len and ids:
                         s = sum(id_len.get(i, 0) for i in ids)
                         if lm_f2 and abs(s - route_len) <= 0.5:

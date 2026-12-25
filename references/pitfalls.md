@@ -75,3 +75,20 @@
 | E2 ★ | 转完 PDF 后发现页数少了/图挤没了/空白页 | Word 分页或图片锚定；字体缺失；图太大出界 | 转完用 `document_render` 逐页看/`pypdf` 查页数文字；用 Word 的“另存为 PDF/导出”最稳；表格设合适列宽；截图宽度 ≤ 页面可印刷宽度 |
 | E3 | 报告数字与 gdb 对不上（面积/时间/数量） | 手抄错 / 数据处理后没更新 | `check_results.py --json` 导出实际值再填报告；报告里所有数字以 gdb/shapefile 实际为准 |
 | E4 ★ | 用户催、时间不够 | — | 先交“完整可读版”：每一问都有过程+截图+结果；报告页数不必多，题序清、图清、数字对；最后留 5–10 分钟提交 |
+
+## F. 来自长期 ArcGIS 作业的坑（详情/代码见 `arcgis-pro-arcpy-handbook.md`）
+
+| # | 现象 | 原因 | 修法 |
+|---|---|---|---|
+| F1 ★ | 算出来面积是「平方度」/数量级不对；或地图显示对了但面积还是旧值 | 只改了地图显示 CRS，或数据还是地理坐标系 | **算面积/距离必须先「真投影」**（分析→投影，生成新要素类）；只改地图坐标系 = 仅显示，不改数据坐标 |
+| F2 ★ | 新画的航线/要素保存后「消失」，弹「新要素可能不可见 / 失败的定义查询」 | 图层带 `route_id='X1'` 之类的**定义查询**，新要素字段为空，被过滤掉 | 改「一个图层 + 唯一值渲染器」，把 `defaultSymbol`（`<其他所有值>`）设醒目颜色；别再拆 4 个定义查询层 |
+| F3 ★ | 工程打开内容窗格空白 / 弹「默认工具箱无法访问」 | arcpy 保存的 aprx 不记录打开视图；复制别人的 aprx 带了旧 `defaultToolbox` 路径 | 双击地图名后 Ctrl+S；`aprx.defaultToolbox=…; aprx.defaultGeodatabase=…; aprx.save()` |
+| F4 ★ | `aprx.save()` 只抛 `OSError: <路径>`；或 `PermissionError [WinError 32]` | 残留 python 进程占锁 / 本进程句柄没释放 | 关 Pro、杀僵尸 python、清 `*.lock`；先 `copy2` 到 tmp，改 tmp、存 tmp，**另一条命令**复制覆盖（不要同进程 `os.replace`） |
+| F5 ★ | 图层在但数据不显示；`arcpy.Describe(l).catalogPath` 返回空串 | 用户挪了文件夹 → 数据源断链 | 删断链层→`addDataFromPath(新路径)`→还原名字/可见性→**重跑样式**（否则符号全丢）、复查在线底图是否被丢、清无用表；保存后复查 `arcpy.Exists(cp)` |
+| F6 ★ | 版式图例/比例尺不齐；比例尺数字怎么都不出来；`createTextElement` 不存在 | arcpy 没这些接口 | ArcGIS 只出「图层+符号+导出的底图 PNG」；**标题/图例/比例尺/指北针/图注用 PIL 叠**；统一左边距、图例与比例尺底边同一基线；图例 12 行改 2–3 列；比例尺单位留 0.056×宽；别整图 `rectangle` 补色（会刷掉整张） |
+| F7 ★ | 新建地图/版式导出主图空白；相机 extent 变成 `-49987…`；`createMap` 很慢 | 新 map 立刻 createMapFrame+setExtent 的相机 bug；createMap ~100s/个 | 分两脚本：先建 map 保存→复制覆盖→重开建版式导出；坏了删版式/改 aprx zip 的 `GISProject.json`/`map.json`；**改 zip 后不要再 arcpy save**；`createMap` 自动塞 Topographic 要删 |
+| F8 ★ | 在线底图一片空白；`addDataFromPath(高德URL)` 有层但导出不渲染 | Esri 瓦片超时；在线 URL 图层不参与渲染 | 本地矢量面垫底（海洋 76% / 陆地 86% 透明）；用 `GIS思维Pro` 插件或本地拼好的高德 z=9 瓦片（`.pgw/.prj`）；`Topographic` 要移除 |
+| F9 ★ | 2015 原图显示一片白 / SIFT 只有百来个关键点 | Float32 白边 nodata=**−32767** 被算进 percentile 拉伸 | 读栅格先按每波段 nodata + 有限性 mask，再对有效像元全局 1–99% 拉伸（`sift_refine_gcp.py` 已处理） |
+| F10 ★ | 先粗配准+数字化完，再精化 GCP 发现整套矢量偏了 | 顺序反了 | 粗配准 → SIFT 精化（`sift_refine_gcp.py`）→ 正式配准 → 棋盘格/50% 复核 → **才开始数字化**；已画完可 `T=M_new·inv(M_old)` 纠正（handbook §9） |
+| F11 | 网络数据集 `ListDatasets('*','Network')` 返回空；`arcpy.management.BuildNetwork` 找不到 | 网络数据集在要素数据集里；现代 API 在 `arcpy.nax` | 从 `Describe(feature_dataset).children` 找 `NetworkDataset`；`arcpy.nax.BuildNetwork/NetworkDataset`；`arcpy.na.MakeRouteAnalysisLayer/AddLocations/Solve`；或 UI 向导 + `_make_minutes_template.py` 模板法 |
+| F12 | DEM 统计异常（坡向 N 占 44%）；gdb 栅格 `noDataValue` 拿不到 | `RasterToNumPyArray` 把 NoData 读成 0 | 用有效掩膜（`DEM_XT>0`）再统计；先打印 min/max/NoData 核对；DEM 专题见 handbook §11 |
